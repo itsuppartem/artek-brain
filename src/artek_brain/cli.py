@@ -415,8 +415,8 @@ def _parser() -> argparse.ArgumentParser:
     append.add_argument("--content", default=None, help="Текст строкой.")
     append.add_argument("--section", default=None, help="Заголовок раздела.")
     append.add_argument(
-        "--position", choices=["end", "after_heading"], default="end",
-        help="end: в конец документа/раздела; after_heading: под заголовком раздела.",
+        "--position", choices=["end", "after_heading", "before_heading"], default="end",
+        help="end: в конец документа/раздела; after_heading: под заголовком раздела; before_heading: перед заголовком.",
     )
     append.add_argument("--reason", required=True)
     append.add_argument("--base-version", type=int, default=None)
