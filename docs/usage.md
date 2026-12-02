@@ -247,6 +247,7 @@ The list comes from `_MEMORY_ACTIONS` and `_COORD_ACTIONS` in `mcp_server.py`; d
 |---|---|---|
 | `read` | same as `brain_read` | same as `brain_read` (without line-based fitting) |
 | `write` | same as `brain_write` | same as `brain_write` |
+| `append` | `path`, `text`, `reason`; optional `section`, `position` (`end` default, or `after_heading`), `base_version`, `touch_updated` (default true) | like `write` plus `inserted_at_line`, `lines_added`, `touched_updated`. Appends a Markdown chunk to the latest version atomically on the server (retries on a race), so other edits are not lost; without `base_version` it never conflicts. Unknown section: error listing sections. Same secret scan, history and permissions as `write` |
 | `history` | `path`, `limit=50`, `offset=0` | versions: `n`, `parent_n`, `sha256`, `author`, `ts`, `op`, `reason` |
 | `diff` | `path`, `a`, `b` | `{path, diff, chars}`, unified diff |
 | `blame` | `path` | per section: `title`, `level`, `version`, `author`, `ts` |
@@ -345,7 +346,7 @@ $ brain --json read docs/deploy.md --lines 3:6
   "truncated": false, "total_chars": 80, "total_lines": 4, "section": null, "line_range": [3, 6] }
 ```
 
-`write` takes `--file PATH`, `--file -` (stdin), `--content TEXT` or stdin; plus `--reason` (required), `--base-version`, `--expected-sha256`, `--batch`. `read` takes `--version`, `--section`, `--lines START:END`, `--max-chars`, `--output FILE`.
+`append` takes the text the same way plus `--section`, `--position end|after_heading`, `--no-touch-updated`. `write` takes `--file PATH`, `--file -` (stdin), `--content TEXT` or stdin; plus `--reason` (required), `--base-version`, `--expected-sha256`, `--batch`. `read` takes `--version`, `--section`, `--lines START:END`, `--max-chars`, `--output FILE`.
 
 **Concurrent edits.** Three edits of version 1: A changes `Steps`, B changes `Rollback`, C changes `Steps` again.
 
@@ -557,6 +558,7 @@ All routes except `/health` and `/openapi.json` need `Authorization: Bearer <tok
 | `POST /sandbox/run`, `GET /sandbox/status/{id}`, `POST /sandbox/cancel/{id}` | sandbox |
 | `POST /rpc` | `{"op": "<Service method>", …params}` for any allowed operation |
 | `POST /read`, `POST /write`, `GET /history`, … | flat aliases taking `path` as a parameter |
+| `POST /append` | body `path`, `text`, `reason`, `section`, `position`, `base_version`, `touch_updated`: append a chunk without rewriting the document |
 | `POST /overwrite` | owner only: replace the current version in place, no new version; an `overwrite` audit row keeps old and new sha256 |
 
 ```console

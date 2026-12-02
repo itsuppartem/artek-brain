@@ -7,3 +7,4 @@
 - Секреты не печатай и не коммить.
 - В конце: `uv run pytest -q` зелёный, коммит(ы) в conventional commits (feat/fix/test/docs), и файл notes/<имя-работы>.md: что сделано, как проверить, что не сделано (до 20 строк).
 - Коммит-сообщение заканчивай строкой `Co-Authored-By: DeepSeek Agent <noreply@opencode.ai>`.
+- Дописывание в документ или журнал без полной перезаписи: `brain_op(action="append", path, text, reason, section?, position?)` (`end` или `after_heading`, `base_version` необязателен, `touch_updated` по умолчанию true). CLI: `brain append`, HTTP: `POST /append`.

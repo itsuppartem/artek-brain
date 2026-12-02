@@ -415,6 +415,79 @@ class Service:
         self._sync_upkeep()
         return _jsonable(result)
 
+    def append(
+        self,
+        token: str | None,
+        path: str,
+        text: str,
+        reason: str,
+        *,
+        section: str | None = None,
+        position: str = "end",
+        base_version: int | None = None,
+        touch_updated: bool = True,
+        batch_id: str | None = None,
+        session: str | None = None,
+        model: str | None = None,
+        on_behalf: str | None = None,
+    ) -> dict[str, Any]:
+        """Дописать кусок Markdown к актуальной версии без полной перезаписи.
+
+        Читает текущую версию и пишет новую под её base_version; при гонке
+        с чужой правкой повторяет на свежей версии, поэтому чужое не теряется.
+        Если base_version передан и устарел, возвращает конфликт.
+        """
+        import datetime as _dt
+
+        from .append import plan_append
+        from .errors import ConflictError, NotFoundError
+
+        explicit = _as_int(base_version, "base_version")
+        date = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=3))).strftime("%Y-%m-%d")
+        last: ConflictError | None = None
+        for _ in range(10):
+            try:
+                current = self.brain.read(token or "", path, session=session, model=model)
+            except NotFoundError:
+                if section:
+                    raise
+                current = None
+            if current is None:
+                plan = plan_append("", text, position=position, touch=False)
+                version_arg = None
+            else:
+                if explicit is not None and explicit != current.version:
+                    raise ConflictError(
+                        path,
+                        current.version,
+                        hint="Документ изменился после вашей версии: "
+                        "перечитайте или вызовите append без base_version.",
+                    )
+                plan = plan_append(
+                    current.content, text, section=section, position=position,
+                    touch=bool(touch_updated), date=date,
+                )
+                version_arg = current.version
+            try:
+                result = self.write(
+                    token, path, plan.content, reason,
+                    base_version=version_arg, batch_id=batch_id,
+                    session=session, model=model, on_behalf=on_behalf,
+                )
+            except ConflictError as exc:
+                if explicit is not None:
+                    raise
+                last = exc
+                continue
+            result["inserted_at_line"] = plan.line
+            result["lines_added"] = plan.lines_added
+            result["section"] = section
+            result["position"] = position
+            result["touched_updated"] = plan.touched_updated
+            return result
+        assert last is not None
+        raise last
+
     def overwrite(
         self,
         token: str | None,
