@@ -153,3 +153,16 @@ def test_append_through_mcp_op(svc) -> None:
     assert "через mcp" in _read(svc)
     assert "append" in app.call("brain_help", {"topic": "append"})[0]
     assert "append" in app.call("brain_help", {})[0]
+
+
+def test_append_before_heading(svc) -> None:
+    service, token = svc
+    service.append(
+        token, "notes/log.md", "## 03.12: перед\nпункт", "итог",
+        section="02.12: вторая запись", position="before_heading",
+    )
+    lines = _read(svc).splitlines()
+    i = lines.index("## 03.12: перед")
+    assert lines[i - 1] == "" and lines[i + 1] == "пункт"
+    assert lines[i + 2] == "" and lines[i + 3] == "## 02.12: вторая запись"
+    assert "текст 2" in lines

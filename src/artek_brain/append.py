@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from .errors import NotFoundError, ValidationError
 from .store import _split_sections
 
-POSITIONS = ("end", "after_heading")
+POSITIONS = ("end", "after_heading", "before_heading")
 _UPDATED_RE = re.compile(r"^(updated:[ \t]*)(.*?)[ \t]*$")
 
 
@@ -26,8 +26,8 @@ def _normalize_heading(title: str) -> str:
     return title.strip().lstrip("#").strip()
 
 
-def _find_section(text: str, section: str) -> tuple[int, int]:
-    """Вернуть смещения (после строки заголовка, конец раздела с подразделами)."""
+def _find_section(text: str, section: str) -> tuple[int, int, int]:
+    """Вернуть смещения: начало раздела, после строки заголовка, конец с подразделами."""
     sections = _split_sections(text)
     target = _normalize_heading(section)
     index: int | None = None
@@ -56,7 +56,7 @@ def _find_section(text: str, section: str) -> tuple[int, int]:
         if j > index and item.title and item.level <= level:
             break
         end += len(item.text)
-    return head_end, end
+    return offset, head_end, end
 
 
 def touch_updated(text: str, date: str) -> tuple[str, bool]:
@@ -90,21 +90,29 @@ def plan_append(
     if position not in POSITIONS:
         raise ValidationError(
             f"Неизвестная позиция «{position}».",
-            hint='position: "end" (по умолчанию) или "after_heading".',
+            hint='position: "end" (по умолчанию), "after_heading" или "before_heading".',
         )
     if not isinstance(chunk, str) or not chunk.strip():
         raise ValidationError("Пустой text: нечего дописывать.", hint="Передайте text.")
-    if position == "after_heading" and not section:
+    if position != "end" and not section:
         raise ValidationError(
-            "position=after_heading требует section.",
+            f"position={position} требует section.",
             hint="Передайте section с заголовком раздела.",
         )
     body = chunk.strip("\n").rstrip() + "\n"
     if section:
-        head_end, sec_end = _find_section(text, section)
+        start, head_end, sec_end = _find_section(text, section)
     else:
-        head_end, sec_end = 0, len(text)
-    if position == "after_heading":
+        start, head_end, sec_end = 0, 0, len(text)
+    if position == "before_heading":
+        before, rest = text[:start], text[start:]
+        if before and not before.endswith("\n"):
+            before += "\n"
+        if before.strip() and not before.endswith("\n\n"):
+            before += "\n"
+        new = before + body + "\n" + rest
+        line = before.count("\n") + 1
+    elif position == "after_heading":
         before, rest = text[:head_end], text[head_end:]
         if before and not before.endswith("\n"):
             before += "\n"

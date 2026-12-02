@@ -170,7 +170,8 @@ _ACTION_HELP: dict[str, tuple[str, str, str]] = {
         "Параметры: path, text, reason (обязательны); section (заголовок раздела); "
         "position: \"end\" (по умолчанию: в конец документа или раздела) или "
         "\"after_heading\" (сразу под заголовком раздела, для журналов «новое "
-        "сверху»; нужен section); base_version (необязательно: без него правка "
+        "сверху»; нужен section) или \"before_heading\" (непосредственно перед "
+        "заголовком раздела; нужен section); base_version (необязательно: без него правка "
         "не конфликтует с чужими, сервер дописывает к актуальной версии); "
         "touch_updated (по умолчанию true: обновить updated: во frontmatter).",
         "brain_op(action=\"append\", path=\"projects/x/work-log.md\", "
