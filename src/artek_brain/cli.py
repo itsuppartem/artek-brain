@@ -409,6 +409,22 @@ def _parser() -> argparse.ArgumentParser:
     write.add_argument("--session", default=None)
     write.add_argument("--model", default=None)
 
+    append = add("append", "дописать кусок в документ без полной перезаписи")
+    append.add_argument("path")
+    append.add_argument("--file", default=None, help="Файл с текстом; - значит stdin.")
+    append.add_argument("--content", default=None, help="Текст строкой.")
+    append.add_argument("--section", default=None, help="Заголовок раздела.")
+    append.add_argument(
+        "--position", choices=["end", "after_heading"], default="end",
+        help="end: в конец документа/раздела; after_heading: под заголовком раздела.",
+    )
+    append.add_argument("--reason", required=True)
+    append.add_argument("--base-version", type=int, default=None)
+    append.add_argument("--no-touch-updated", action="store_true", help="Не менять updated: во frontmatter.")
+    append.add_argument("--batch", dest="batch_id", default=None)
+    append.add_argument("--session", default=None)
+    append.add_argument("--model", default=None)
+
     diff = add("diff", "сравнить версии")
     diff.add_argument("path")
     diff.add_argument("--from", dest="a", type=int, default=None)
@@ -879,6 +895,20 @@ def _run(args: argparse.Namespace) -> Any:
                 on_behalf=args.on_behalf,
                 base_version=args.base_version,
                 expected_sha256=args.expected_sha256,
+                batch_id=args.batch_id,
+                session=args.session,
+                model=args.model,
+            )
+        if command == "append":
+            return service.append(
+                token,
+                args.path,
+                _read_content(args),
+                args.reason,
+                section=args.section,
+                position=args.position,
+                base_version=args.base_version,
+                touch_updated=not args.no_touch_updated,
                 batch_id=args.batch_id,
                 session=args.session,
                 model=args.model,

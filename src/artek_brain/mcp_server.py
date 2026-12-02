@@ -123,8 +123,8 @@ _TOOL_DEFS: list[dict[str, Any]] = [
     {
         "name": "brain_op",
         "description": (
-            "Мультиплексор: action=history, diff, rollback, audit, stats, "
-            "brief, inbox, send и другие. "
+            "Мультиплексор: action=append (дописать кусок в документ), history, diff, "
+            "rollback, audit, stats, brief, inbox, send и другие. "
             "Схемы — в brain_help(\"<action>\")."
         ),
         "inputSchema": {
@@ -164,6 +164,21 @@ _ACTION_HELP: dict[str, tuple[str, str, str]] = {
         "base_version, expected_sha256, batch_id.",
         "brain_write(path=\"docs/a.md\", content=\"# A\\n\", reason=\"правка\", base_version=1)",
         "Возвращает version, sha256, op, merged; при устаревшей базе — конфликт.",
+    ),
+    "append": (
+        "Безопасно дописать кусок Markdown, не перезаписывая документ целиком. "
+        "Параметры: path, text, reason (обязательны); section (заголовок раздела); "
+        "position: \"end\" (по умолчанию: в конец документа или раздела) или "
+        "\"after_heading\" (сразу под заголовком раздела, для журналов «новое "
+        "сверху»; нужен section); base_version (необязательно: без него правка "
+        "не конфликтует с чужими, сервер дописывает к актуальной версии); "
+        "touch_updated (по умолчанию true: обновить updated: во frontmatter).",
+        "brain_op(action=\"append\", path=\"projects/x/work-log.md\", "
+        "section=\"Журнал\", position=\"after_heading\", "
+        "text=\"## 02.12.2026: итог\\n- сделано\", reason=\"итог работы\")",
+        "Возвращает version, sha256, op, inserted_at_line, lines_added, "
+        "touched_updated. Нет раздела: ошибка со списком разделов. Секрет в "
+        "тексте: отказ.",
     ),
     "confirm_fresh": (
         "Подтвердить, что устаревший документ актуален. Параметры: path, reason "
@@ -404,7 +419,7 @@ _MEMORY_ACTIONS = {
     "rollback_version", "rollback_author", "rollback_batch", "export",
     "audit", "stats", "who_knows", "brief", "token_create", "token_list",
     "token_revoke", "sandbox_run", "sandbox_status", "sandbox_cancel",
-    "confirm_fresh", "upkeep_list", "authorship", "propose",
+    "confirm_fresh", "upkeep_list", "authorship", "propose", "append",
 }
 
 _COORD_ACTIONS = {"presence", "agents", "inbox", "send", "mark_read"}

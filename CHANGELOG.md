@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Versions are not tagged in git; dates are those of the last commit of each version.
 
+## [Unreleased]
+
+### Added
+
+- **`append` action** (`brain_op(action="append")`, `brain append`, `POST /append`): add a Markdown chunk to the end of a document or section, or right under a section heading (`position="after_heading"`, for newest-first logs), without rewriting the document. The server appends to the latest version and retries on a race, so concurrent edits are not lost. Optional `base_version`; `touch_updated` refreshes `updated:` in frontmatter.
+
 ## [0.3.0] - 2026-11-23
 
 Keeps knowledge from silently drifting. Prompted by a review of how decisions and stale facts behave in real use.

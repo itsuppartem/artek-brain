@@ -270,6 +270,20 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
                 session=_body_value(body, "session"),
                 model=_body_value(body, "model"),
             )
+        if head == "append" and method == "POST":
+            return service.append(
+                token,
+                _body_value(body, "path") or _q1(query, "path"),
+                _body_value(body, "text", "content", default=""),
+                _body_value(body, "reason", default=""),
+                section=_body_value(body, "section"),
+                position=_body_value(body, "position", default="end"),
+                base_version=_body_value(body, "base_version"),
+                touch_updated=_body_value(body, "touch_updated", default=True),
+                batch_id=_body_value(body, "batch_id", "batch"),
+                session=_body_value(body, "session"),
+                model=_body_value(body, "model"),
+            )
         if head == "overwrite" and method == "POST":
             return service.overwrite(
                 token,
@@ -658,7 +672,7 @@ class BrainRequestHandler(BaseHTTPRequestHandler):
             "changes", "readme", "audit", "stats", "who_knows", "coord_action", "inbox",
             "brief", "token_create", "token_list", "token_revoke",
             "sandbox_run", "sandbox_status", "sandbox_cancel",
-            "confirm_fresh", "upkeep_list", "authorship", "propose",
+            "confirm_fresh", "upkeep_list", "authorship", "propose", "append",
         }
         if op not in allowed:
             raise HttpError(400, f"Неизвестная операция RPC: {op}.")
