@@ -64,9 +64,18 @@ def _hook(args: argparse.Namespace, root: Path) -> None:
         service = Service(root)
         try:
             data = service.coord_action(token, "brief")
+            engine = getattr(getattr(service, "brain", None), "search_engine", None)
+            broken = dict(getattr(engine, "broken_paths", {}) or {})
         finally:
             service.close()
         text = data.get("brief") if isinstance(data, dict) else str(data)
+        if broken:
+            text = (
+                "ВНИМАНИЕ: не читаются документы "
+                + ", ".join(sorted(broken))
+                + ". Скажи владельцу: нужен `brain repair`.\n"
+                + (text or "")
+            )
         if not text:
             return
         print(
@@ -75,7 +84,14 @@ def _hook(args: argparse.Namespace, root: Path) -> None:
             + "\nДальше: brain_read нужных документов из брифа, "
             "brain_search перед правкой незнакомой части."
         )
-    except Exception:  # pragma: no cover - хук не должен ломать старт сессии
+    except Exception as exc:  # хук не должен ломать старт сессии
+        # Молчать нельзя: сессия решит, что мозг пуст, и не узнает о поломке.
+        print(
+            "Память проекта (artek-brain): мозг сейчас НЕ ОТВЕЧАЕТ — "
+            f"{type(exc).__name__}: {exc}\n"
+            "Скажи об этом владельцу в первом ответе. Итог работы до починки "
+            "сохрани в notes/ проекта файлом и перенеси в мозг, когда он оживёт."
+        )
         return
 
 
@@ -540,7 +556,8 @@ def _parser() -> argparse.ArgumentParser:
     _add_common(backup_verify)
     backup_verify.add_argument("archive", help="Путь к brain-backup-*.tar.gz.")
 
-    add("maintain", "обслуживание: WAL checkpoint, gc, repack, отчёт")
+    add("maintain", "обслуживание: починка, WAL checkpoint, gc, repack, отчёт")
+    add("repair", "дописать недостающие копии версий после старых откатов")
 
     quality = add("quality", "качество знаний: отчёты, drift, дубли, противоречия, очередь")
     quality_sub = quality.add_subparsers(dest="quality_command", required=True)
@@ -1022,6 +1039,8 @@ def _run(args: argparse.Namespace) -> Any:
             return service.backup_verify(token, args.archive)
         if command == "maintain":
             return service.maintain(token)
+        if command == "repair":
+            return service.repair(token)
         if command == "quality":
             return _quality(service, token, args)
         if command == "coord":

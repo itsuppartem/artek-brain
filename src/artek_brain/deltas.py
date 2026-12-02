@@ -545,6 +545,11 @@ class DeltaStorage:
         sha = self._version_sha(path, n)
         row = self.get_storage(path, n)
         if row is None:
+            # Старый полный блоб по sha содержимого. Откат, удаление и
+            # восстановление до 0.3.2 не писали запись о хранении: если их
+            # содержимое хранится дельтой у другой версии, читаем через неё.
+            if not self._path(sha).exists():
+                return self._read_alias(path, n, sha, seen)
             payload = self._read_payload(sha)
             if _sha256(payload) != sha:
                 raise StoredDataError(
@@ -581,6 +586,58 @@ class DeltaStorage:
                 hint="Данные повреждены; восстановите из резервной копии.",
             )
         return content
+
+    def _read_alias(
+        self, path: str, n: int, sha: str, seen: set[tuple[str, int]]
+    ) -> bytes:
+        """Содержимое версии без записи о хранении — через версию с тем же sha."""
+        rows = self.conn.execute(
+            """
+            SELECT path, n FROM version_blobs
+            WHERE content_sha256=?
+            ORDER BY depth ASC, path ASC, n ASC
+            """,
+            (sha,),
+        ).fetchall()
+        last_error: StoredDataError | None = None
+        for row in rows:
+            key = (str(row["path"]), int(row["n"]))
+            if key in seen:
+                continue
+            try:
+                content = self._read_version_content(key[0], key[1], set(seen))
+            except StoredDataError as exc:
+                last_error = exc
+                continue
+            if _sha256(content) == sha:
+                return content
+        if last_error is not None:
+            raise last_error
+        raise StoredDataError(
+            f"Блоб {sha[:12]}… не найден на диске («{path}» v{n}).",
+            hint="Запустите `brain repair` или восстановите каталог blobs из резервной копии.",
+        )
+
+    def missing_storage(self) -> list[tuple[str, int, str]]:
+        """Версии без записи о хранении, у которых нет и полного блоба."""
+        rows = self.conn.execute(
+            """
+            SELECT v.path, v.n, v.sha256 FROM versions v
+            LEFT JOIN version_blobs b ON b.path=v.path AND b.n=v.n
+            WHERE b.path IS NULL
+            ORDER BY v.path, v.n
+            """
+        ).fetchall()
+        return [
+            (str(row["path"]), int(row["n"]), str(row["sha256"]))
+            for row in rows
+            if not self._path(str(row["sha256"])).exists()
+        ]
+
+    def materialize(self, path: str, n: int) -> None:
+        """Записать полную копию версии и запись о хранении (для починки)."""
+        data = self._read_version_content(path, n, set())
+        self.put_version(path, n, None, data, None, force_full=True)
 
     def read_content(self, sha: str) -> str:
         """Прочитать содержимое по sha256: полный блоб или цепочка дельт."""

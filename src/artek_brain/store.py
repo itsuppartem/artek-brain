@@ -1566,6 +1566,9 @@ class Store:
                         batch_id,
                         "delete",
                     )
+                    # Своя запись о хранении: иначе версия с содержимым дельты
+                    # другой версии не читается (инциденты 26.11–01.12.2026).
+                    self.storage.materialize(path, new_n)
                     self._conn.execute(
                         "UPDATE documents SET current_version=?, deleted=1 WHERE path=?",
                         (new_n, path),
@@ -1654,6 +1657,9 @@ class Store:
                         batch_id,
                         "restore",
                     )
+                    # Своя запись о хранении: иначе версия с содержимым дельты
+                    # другой версии не читается (инциденты 26.11–01.12.2026).
+                    self.storage.materialize(path, new_n)
                     self._conn.execute(
                         "UPDATE documents SET current_version=?, deleted=0 WHERE path=?",
                         (new_n, path),
@@ -1764,6 +1770,9 @@ class Store:
                         batch_id,
                         "rollback",
                     )
+                    # Своя запись о хранении: иначе версия с содержимым дельты
+                    # другой версии не читается (инциденты 26.11–01.12.2026).
+                    self.storage.materialize(path, new_n)
                     self._conn.execute(
                         "UPDATE documents SET current_version=? WHERE path=?",
                         (new_n, path),
@@ -1901,6 +1910,9 @@ class Store:
                             None,
                             "rollback_author",
                         )
+                        # Своя запись о хранении: иначе версия с содержимым дельты
+                        # другой версии не читается (инциденты 26.11–01.12.2026).
+                        self.storage.materialize(path, new_n)
                         self._conn.execute(
                             "UPDATE documents SET current_version=? WHERE path=?",
                             (new_n, path),
@@ -2062,6 +2074,9 @@ class Store:
                             None,
                             "rollback_batch",
                         )
+                        # Своя запись о хранении: иначе версия с содержимым дельты
+                        # другой версии не читается (инциденты 26.11–01.12.2026).
+                        self.storage.materialize(path, new_n)
                         self._conn.execute(
                             "UPDATE documents SET current_version=? WHERE path=?",
                             (new_n, path),
@@ -2356,6 +2371,29 @@ class Store:
         with self._lock:
             self._ensure_open()
             return self.storage.disk_report(days=days, forecast_days=forecast_days)
+
+    def repair_storage(self, *, actor: str | None = None) -> dict[str, Any]:
+        """Дописать полные копии версиям без записи о хранении и без блоба.
+
+        Такие версии оставляли откат, удаление и восстановление до 0.3.2, если
+        их содержимое хранилось дельтой. Идемпотентно.
+        """
+        repaired: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
+        with self._lock:
+            self._ensure_open()
+            with self._conn:
+                for path, n, _sha in self.storage.missing_storage():
+                    try:
+                        self.storage.materialize(path, n)
+                    except StoredDataError as exc:
+                        failed.append({"path": path, "n": n, "error": str(exc)})
+                    else:
+                        repaired.append({"path": path, "n": n})
+                result = {"repaired": repaired, "failed": failed}
+                if repaired or failed:
+                    self._audit_ok(actor, "repair", None, result)
+        return result
 
     def gc(
         self, *, actor: str | None = None, min_age_seconds: float = GC_GRACE_SECONDS
