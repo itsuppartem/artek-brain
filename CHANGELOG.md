@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - **`append` action** (`brain_op(action="append")`, `brain append`, `POST /append`): add a Markdown chunk to the end of a document or section, or right under a section heading (`position="after_heading"`, for newest-first logs), without rewriting the document. The server appends to the latest version and retries on a race, so concurrent edits are not lost. Optional `base_version`; `touch_updated` refreshes `updated:` in frontmatter.
 - **`brain repair`**: writes full copies for versions left without stored content by older rollbacks, deletes and restores. Also runs at the start of `brain maintain`.
+- **`scripts/upkeep_agent.py`**: a nightly job that hands open upkeep tasks to a coding agent (opencode by default). For each document the agent checks notes written after its last edit, linked decisions and the code, then rewrites the document, confirms it with a concrete reason, or leaves a proposal in `owner/inbox/` for owner-only paths. It writes a summary note. The script is outside the core: the brain itself still makes no LLM calls.
 
 ### Fixed
 
