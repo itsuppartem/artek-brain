@@ -1221,6 +1221,11 @@ class Service:
                 )
         return _jsonable(result)
 
+    def repair(self, token: str | None) -> dict[str, Any]:
+        """Починить версии без копии содержимого; только owner."""
+        principal = self._require_owner(token, "repair")
+        return _jsonable(self.store.repair_storage(actor=principal.name))
+
     def maintain(self, token: str | None) -> dict[str, Any]:
         """Checkpoint WAL, gc, repack и отчёт; только owner."""
         principal = self._require_owner(token, "maintain")

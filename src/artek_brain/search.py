@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import sys
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -18,7 +19,7 @@ from typing import Any, Callable, Iterable, Sequence
 
 from .perms import restrict_db
 from . import frontmatter
-from .errors import DeletedError, NotFoundError, ValidationError
+from .errors import DeletedError, NotFoundError, StoredDataError, ValidationError
 
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _TAG_SPLIT_RE = re.compile(r"[\s,]+")
@@ -239,6 +240,9 @@ class Search:
         self.db_path = db_path
         self._conn = self._open_connection()
         self._signature_value: str | None = None
+        # Документы, которые не удалось прочитать при индексации: их пропускаем,
+        # чтобы один повреждённый документ не ронял весь мозг.
+        self.broken_paths: dict[str, str] = {}
         if sync:
             self.sync()
 
@@ -435,6 +439,15 @@ class Search:
             ).fetchone()
             max_n = int(max_row["m"])
             return True, bool(doc["deleted"]), current_info, current_text, history, max_n
+
+    def _mark_broken(self, path: str, exc: StoredDataError) -> None:
+        if path not in self.broken_paths:
+            print(
+                f"artek-brain: документ «{path}» не читается и пропущен в поиске: {exc}"
+                " Запустите `brain repair`.",
+                file=sys.stderr,
+            )
+        self.broken_paths[path] = str(exc)
 
     def _upsert_indexed_locked(
         self, path: str, current_version: int, deleted: bool, history_max: int
@@ -640,7 +653,13 @@ class Search:
         for path in changed:
             old = indexed.get(path)
             from_history = old[2] if old is not None else 0
-            snapshots.append((path, self._path_snapshot(path, from_history)))
+            try:
+                snapshot = self._path_snapshot(path, from_history)
+            except StoredDataError as exc:
+                self._mark_broken(path, exc)
+                continue
+            self.broken_paths.pop(path, None)
+            snapshots.append((path, snapshot))
         with self._lock:
             self._ensure_open()
             with self._conn:
@@ -670,7 +689,7 @@ class Search:
                             path, int(info.n), False, max_n
                         )
                 self._set_meta_locked({"schema": _INDEX_SCHEMA_VERSION})
-                if self._signature() == fingerprint:
+                if not self.broken_paths and self._signature() == fingerprint:
                     self._set_meta_locked({"fingerprint": fingerprint})
                     stable = True
                 else:
@@ -730,14 +749,25 @@ class Search:
                 self._conn.execute("DELETE FROM history_fts")
                 self._conn.execute("DELETE FROM history_map")
                 self._conn.execute("DELETE FROM indexed_docs")
+                self.broken_paths.clear()
                 for path, current_version, deleted in snapshot:
                     if not deleted:
-                        info, text = self._doc_version(path, current_version)
+                        try:
+                            info, text = self._doc_version(path, current_version)
+                        except StoredDataError as exc:
+                            self._mark_broken(path, exc)
+                            continue
                         self._write_current_locked(path, info, text)
                 for path, version in version_pairs:
-                    info, text = self._doc_version(path, version)
+                    try:
+                        info, text = self._doc_version(path, version)
+                    except StoredDataError as exc:
+                        self._mark_broken(path, exc)
+                        continue
                     self._write_history_locked(path, info, text)
                 for path, current_version, deleted in snapshot:
+                    if path in self.broken_paths:
+                        continue
                     self._upsert_indexed_locked(
                         path,
                         current_version,
@@ -745,7 +775,7 @@ class Search:
                         history_max.get(path, 0),
                     )
                 self._set_meta_locked({"schema": _INDEX_SCHEMA_VERSION})
-                if self._signature() == fingerprint:
+                if not self.broken_paths and self._signature() == fingerprint:
                     self._set_meta_locked({"fingerprint": fingerprint})
                     stable = True
                 else:

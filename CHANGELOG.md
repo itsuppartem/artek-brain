@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - **`append` action** (`brain_op(action="append")`, `brain append`, `POST /append`): add a Markdown chunk to the end of a document or section, or right under a section heading (`position="after_heading"`, for newest-first logs), without rewriting the document. The server appends to the latest version and retries on a race, so concurrent edits are not lost. Optional `base_version`; `touch_updated` refreshes `updated:` in frontmatter.
+- **`brain repair`**: writes full copies for versions left without stored content by older rollbacks, deletes and restores. Also runs at the start of `brain maintain`.
+
+### Fixed
+
+- **A rollback to a delta-stored version made the whole brain unreadable.** Rollback, `rollback_author`, `rollback_batch`, delete and restore recorded the new version without storing its content, assuming a full blob with that sha existed. When the target was stored as a delta there was no such blob, so the next write on top could not be read. The search index reads every current document on start, so one such document broke every command (incidents on 26.11, 27.11 and 01.12.2026). These operations now store the content, and reads of old affected versions fall back to another version with the same content.
+- **One unreadable document no longer takes the brain down.** The search index skips it with a warning on stderr and retries on the next start; the session-start hook names it in the brief.
+- **The session-start hook no longer fails silently.** If the brain cannot be opened, the hook tells the agent so instead of printing nothing.
 
 ## [0.3.0] - 2026-11-23
 

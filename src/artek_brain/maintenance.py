@@ -41,6 +41,8 @@ def maintain(store: Store, actor: str | None = None) -> dict[str, Any]:
     """Почистить WAL, перепаковать, собрать мусор и вернуть отчёт."""
     root = Path(store.root)
     checkpoints = checkpoint_databases(root)
+    # Починка раньше repack и gc: им нужны читаемые версии.
+    repair_result = store.repair_storage(actor=actor)
     before = store.disk_report()
     # Сначала repack: он освобождает блобы, которые затем убирает gc в том же запуске.
     repack_result = store.repack(actor=actor).as_dict()
@@ -56,6 +58,7 @@ def maintain(store: Store, actor: str | None = None) -> dict[str, Any]:
         "action": "maintain",
         "checkpoints": checkpoints,
         "busy": sum(1 for item in checkpoints if item.get("busy")),
+        "repair": repair_result,
         "gc": gc_result,
         "repack": repack_result,
         "freed_bytes": freed,
