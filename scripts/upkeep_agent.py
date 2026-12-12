@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -97,7 +98,7 @@ def open_tasks(brain: str, project: Path) -> list[dict]:
 
 OWNER_ONLY = ("README.md", "rules/", "approved/", "owner/")
 BLOAT_REASON = ("Разросся ({kb} КБ): перепиши как текущее состояние по темам, "
-                "хронологию изменений вынеси в archive/{stem}-history.md")
+                "хронологию изменений вынеси в {history}")
 
 
 def is_owner_only(path: str) -> bool:
@@ -133,7 +134,18 @@ def proposed_stems(inbox: list[dict]) -> dict[str, str]:
 def is_log(path: str, skip: tuple[str, ...]) -> bool:
     """Журнал по природе: решения, журнал работ, история — их не переписывают в темы."""
     stem = stem_of(path)
-    return stem in skip or stem == "history" or stem.endswith("-history")
+    return (any(stem == k or stem.startswith(k + "-") for k in skip)
+            or stem == "history" or stem.endswith("-history"))
+
+
+def history_path(path: str) -> str:
+    """Куда писать хронологию документа: archive/<проект>/<имя>-history.md.
+
+    docs/x.md → archive/x-history.md; projects/p/…/x.md → archive/p/x-history.md.
+    """
+    parts = path.split("/")
+    sub = f"{parts[1]}/" if parts[0] == "projects" and len(parts) > 2 else ""
+    return f"archive/{sub}{stem_of(path)}-history.md"
 
 
 def stem_of(path: str) -> str:
@@ -164,7 +176,7 @@ JOURNAL_HEADING = re.compile(
 )
 JOURNAL_REASON = ("Похож на журнал ({n} разделов с датой, PR, веткой или «обновлением»): "
                   "вплети их в разделы по темам как текущее состояние, хронологию — "
-                  "в archive/{stem}-history.md")
+                  "в {history}")
 
 
 def journal_headings(text: str) -> int:
@@ -185,7 +197,7 @@ def journal_tasks(docs: dict[str, str], limit: int, now: str) -> list[dict]:
         n = journal_headings(text)
         if n > limit:
             out.append({"path": path, "created_at": now, "escalated": False,
-                        "detail": JOURNAL_REASON.format(n=n, stem=stem_of(path))})
+                        "detail": JOURNAL_REASON.format(n=n, history=history_path(path))})
     return sorted(out, key=lambda t: -int(t["detail"].split("(")[1].split()[0]))
 
 
@@ -211,7 +223,7 @@ def bloated_tasks(files: list[dict], limit_kb: int, now: str,
                 and not is_log(node["path"], skip)):
             out.append({"path": node["path"], "created_at": now, "escalated": False,
                         "detail": BLOAT_REASON.format(kb=size // 1024,
-                                                      stem=stem_of(node["path"]))})
+                                                      history=history_path(node["path"]))})
     return sorted(out, key=lambda t: -int(t["detail"].split("(")[1].split()[0]))
 
 
@@ -255,7 +267,10 @@ def main() -> int:
     args = ap.parse_args()
 
     project = args.project.resolve()
-    lock_path = project / ".brain" / "upkeep-agent.lock"
+    # Хранилище может жить вне проекта (BRAIN_HOME): тогда замок — во временной папке.
+    store_dir = project / ".brain"
+    lock_dir = store_dir if store_dir.is_dir() else Path(os.environ.get("TMPDIR", "/tmp"))
+    lock_path = lock_dir / f"upkeep-agent-{hashlib.sha1(str(project).encode()).hexdigest()[:10]}.lock"
     lock = open(lock_path, "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

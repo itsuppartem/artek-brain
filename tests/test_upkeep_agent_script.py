@@ -106,3 +106,10 @@ def test_history_docs_are_logs() -> None:
     assert upkeep_agent.journal_tasks(docs, 5, "2026-12-12T00:00:00+00:00") == []
     files = [{"path": "docs/history.md", "kind": "file", "size": 90 * 1024}]
     assert upkeep_agent.bloated_tasks(files, 50, "2026-12-12T00:00:00+00:00") == []
+
+
+def test_history_path_and_dated_decision_logs() -> None:
+    assert upkeep_agent.history_path("docs/tasks.md") == "archive/tasks-history.md"
+    assert upkeep_agent.history_path("projects/ae/infra/net.md") == "archive/ae/net-history.md"
+    assert upkeep_agent.is_log("projects/ae/decisions-2026-11-10.md", upkeep_agent.JOURNAL_SKIP)
+    assert not upkeep_agent.is_log("docs/decision-tree.md", upkeep_agent.JOURNAL_SKIP)
