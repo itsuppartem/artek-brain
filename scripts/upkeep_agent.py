@@ -53,7 +53,12 @@ PROMPT = """\
 3. Реши:
    а) Факты устарели или противоречат заметкам/коду/решению — перепиши
       документ так, чтобы он описывал, КАК ЕСТЬ СЕЙЧАС: исправь нужные места
-      в тексте, устаревшее убери. Не дописывай «обновление от …» в конец.
+      в тексте, устаревшее убери. Не дописывай «обновление от …» в конец и
+      не заводи разделов «PR #N, дата»: правка вплетается в раздел своей темы.
+      Если причина «Разросся» — перепиши документ по темам как текущее
+      состояние, а хронологию (что и когда менялось, номера PR) перенеси в
+      archive/<имя>-history.md по строке на изменение, свежее сверху.
+      Ничего содержательного не теряй: факт либо в документе, либо в истории.
       brain_write(path, content, reason, base_version=<версия из шага 1>).
       Причина — коротко, что поправлено и по какому источнику.
    б) Всё верно — brain_op(action="confirm_fresh", path=..., reason=...).
@@ -89,6 +94,74 @@ def open_tasks(brain: str, project: Path) -> list[dict]:
     return json.loads(res.stdout)["items"]
 
 
+OWNER_ONLY = ("README.md", "rules/", "approved/", "owner/")
+BLOAT_REASON = ("Разросся ({kb} КБ): перепиши как текущее состояние по темам, "
+                "хронологию изменений вынеси в archive/{stem}-history.md")
+
+
+def is_owner_only(path: str) -> bool:
+    """Путь, который меняет только владелец."""
+    return any(path == p or (p.endswith("/") and path.startswith(p)) for p in OWNER_ONLY)
+
+
+def list_files(brain: str, project: Path, prefix: str) -> list[dict]:
+    """Все файлы под префиксом (рекурсивно) из `brain ls --json`."""
+    res = run([brain, "--json", "ls", prefix], project)
+    if res.returncode != 0:
+        return []
+    files: list[dict] = []
+    for node in json.loads(res.stdout).get("nodes", []):
+        if node["kind"] == "dir":
+            files += list_files(brain, project, node["path"])
+        else:
+            files.append(node)
+    return files
+
+
+def proposed_stems(inbox: list[dict]) -> dict[str, str]:
+    """Для каждого имени документа — время последнего предложения upkeep во входящих."""
+    out: dict[str, str] = {}
+    for node in inbox:
+        name = node["path"].rsplit("/", 1)[-1].removesuffix(".md")
+        if "-upkeep-" in name:
+            stem = name.split("-upkeep-", 1)[1]
+            out[stem] = max(out.get(stem, ""), node.get("ts") or "")
+    return out
+
+
+def stem_of(path: str) -> str:
+    """Короткое имя документа: docs/modules/extension.md → extension."""
+    return path.rsplit("/", 1)[-1].removesuffix(".md").lower()
+
+
+def skip_already_proposed(tasks: list[dict], inbox: list[dict]) -> list[dict]:
+    """Убрать задачи по документам владельца, если предложение по ним уже лежит.
+
+    Агент не может менять документы владельца, а входящие — только создавать,
+    поэтому без этой проверки каждую ночь появлялось новое одинаковое предложение.
+    """
+    proposed = proposed_stems(inbox)
+    return [t for t in tasks
+            if not (is_owner_only(t["path"]) and stem_of(t["path"]) in proposed)]
+
+
+def bloated_tasks(files: list[dict], limit_kb: int, now: str,
+                  skip: tuple[str, ...] = ("decisions",)) -> list[dict]:
+    """Псевдозадачи «сжать» для разросшихся справочных документов.
+
+    Журналы решений (``skip``) не трогаем: там слова владельца, их не сжимают.
+    """
+    out = []
+    for node in files:
+        size = node.get("size") or 0
+        if (size > limit_kb * 1024 and not is_owner_only(node["path"])
+                and stem_of(node["path"]) not in skip):
+            out.append({"path": node["path"], "created_at": now, "escalated": False,
+                        "detail": BLOAT_REASON.format(kb=size // 1024,
+                                                      stem=stem_of(node["path"]))})
+    return sorted(out, key=lambda t: -int(t["detail"].split("(")[1].split()[0]))
+
+
 def group_by_doc(tasks: list[dict], limit: int) -> "OrderedDict[str, list[str]]":
     """Задачи по документам: сначала эскалированные, потом самые старые."""
     tasks = sorted(tasks, key=lambda t: (not t.get("escalated"), t["created_at"]))
@@ -119,6 +192,8 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=3600, help="секунд на запуск")
     ap.add_argument("--brain", default=shutil.which("brain") or "brain")
     ap.add_argument("--opencode", default=shutil.which("opencode") or "opencode")
+    ap.add_argument("--bloat-kb", type=int, default=50,
+                    help="документы docs/ больше этого размера отдать на сжатие (0 — выкл.)")
     ap.add_argument("--dry-run", action="store_true", help="только показать задание")
     args = ap.parse_args()
 
@@ -131,7 +206,12 @@ def main() -> int:
         print("уже идёт другой разбор, выхожу")
         return 0
 
-    docs = group_by_doc(open_tasks(args.brain, project), args.limit)
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    tasks = skip_already_proposed(open_tasks(args.brain, project),
+                                  list_files(args.brain, project, "owner/inbox"))
+    if args.bloat_kb:
+        tasks += bloated_tasks(list_files(args.brain, project, "docs"), args.bloat_kb, now)
+    docs = group_by_doc(tasks, args.limit)
     if not docs:
         print("открытых задач нет")
         return 0

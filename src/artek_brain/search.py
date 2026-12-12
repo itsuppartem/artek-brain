@@ -142,6 +142,35 @@ def _first_heading(text: str, fallback: str) -> str:
     return fallback
 
 
+ARCHIVE_PREFIX = "archive/"
+# bm25 сильно штрафует длинные документы: короткая заметка с теми же словами
+# набирает в 2–4 раза больше, чем справочный документ на 40 КБ. Множители
+# подобраны на живой памяти так, чтобы справка по теме шла первой.
+REFERENCE_BOOST = 2.5
+OLD_NOTE_FACTOR = 0.6
+OLD_NOTE_DAYS = 14
+
+
+def _boosted_score(item: "SearchItem", now: datetime | None = None) -> float:
+    """Ранг для сортировки: справочные документы выше заметок, старые заметки ниже.
+
+    bm25 в SQLite отрицательный (меньше — лучше), поэтому множитель > 1
+    поднимает документ. Заметки — итоги задач, их факты должны жить в docs/.
+    """
+    if item.doc_type == "reference" or not item.path.startswith(("notes/", "owner/")):
+        return item.score * REFERENCE_BOOST
+    if item.path.startswith("owner/"):
+        return item.score
+    try:
+        written = datetime.fromisoformat(item.ts)
+    except ValueError:
+        return item.score
+    if written.tzinfo is None:
+        written = written.replace(tzinfo=timezone.utc)
+    age = (now or datetime.now(timezone.utc)) - written
+    return item.score * (OLD_NOTE_FACTOR if age.days > OLD_NOTE_DAYS else 1.0)
+
+
 @dataclass(frozen=True)
 class SearchItem:
     """Один результат поиска."""
@@ -193,6 +222,7 @@ class SearchPage:
     offset: int = 0
     query: str = ""
     relaxed: bool = False
+    archived: bool = False
 
     @property
     def has_more(self) -> bool:
@@ -201,6 +231,17 @@ class SearchPage:
 
     def as_dict(self) -> dict[str, Any]:
         """Представить страницу словарём."""
+        notes = []
+        if self.relaxed:
+            notes.append(
+                "Точного совпадения по всем словам нет; показаны "
+                "документы с любым из слов (по основе)."
+            )
+        if self.archived:
+            notes.append(
+                "В актуальной памяти ничего нет; показан архив (archive/): "
+                "это старые сведения, сверь их с docs/ и кодом."
+            )
         return {
             "items": [item.as_dict() for item in self.items],
             "total": self.total,
@@ -209,16 +250,8 @@ class SearchPage:
             "has_more": self.has_more,
             "query": self.query,
             "match": "any" if self.relaxed else "all",
-            **(
-                {
-                    "note": (
-                        "Точного совпадения по всем словам нет; показаны "
-                        "документы с любым из слов (по основе)."
-                    )
-                }
-                if self.relaxed
-                else {}
-            ),
+            **({"archived": True} if self.archived else {}),
+            **({"note": " ".join(notes)} if notes else {}),
         }
 
 
@@ -906,19 +939,33 @@ class Search:
                     sql += " ORDER BY path ASC"
                 return self._conn.execute(sql, args).fetchall()
 
-        def readable(rows: list[sqlite3.Row]) -> list[SearchItem]:
+        # Архив (старые заметки, хронология) не мешает обычному поиску:
+        # туда смотрим, только если просили явно или больше ничего нет.
+        hide_archive = not (path_prefix or "").startswith(ARCHIVE_PREFIX)
+
+        def readable(rows: list[sqlite3.Row], with_archive: bool = False) -> list[SearchItem]:
             found = [self._row_to_item(row) for row in rows]
             if can_read is not None:
                 found = [item for item in found if can_read(item.path)]
+            if hide_archive and not with_archive:
+                found = [item for item in found if not item.path.startswith(ARCHIVE_PREFIX)]
+            if match:
+                found.sort(key=_boosted_score)
             return found
 
+        loose = _fts_query(query.strip(), "any") if match else ""
         items = readable(run(match))
         relaxed = False
-        if match and not items:
-            loose = _fts_query(query.strip(), "any")
-            if loose and loose != match:
-                items = readable(run(loose))
+        archived = False
+        if match and not items and loose and loose != match:
+            items = readable(run(loose))
+            relaxed = bool(items)
+        if match and not items and hide_archive:
+            items = readable(run(match), with_archive=True)
+            if not items and loose and loose != match:
+                items = readable(run(loose), with_archive=True)
                 relaxed = bool(items)
+            archived = bool(items)
         total = len(items)
         page = items[offset : offset + limit]
         return SearchPage(
@@ -928,6 +975,7 @@ class Search:
             offset=offset,
             query=query,
             relaxed=relaxed,
+            archived=archived,
         )
 
     def search_history(

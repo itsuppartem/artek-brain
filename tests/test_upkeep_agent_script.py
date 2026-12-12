@@ -41,3 +41,34 @@ def test_build_prompt_lists_docs_and_code() -> None:
 def test_build_prompt_without_code() -> None:
     docs = upkeep_agent.group_by_doc([_task("docs/a.md", "2026-12-01")], limit=5)
     assert "не указан" in upkeep_agent.build_prompt(docs, [], "2026-12-04")
+
+
+def test_owner_only_doc_with_proposal_is_skipped() -> None:
+    tasks = [_task("README.md", "2026-12-01"), _task("docs/a.md", "2026-12-01"),
+             _task("rules/x.md", "2026-12-01")]
+    inbox = [{"path": "owner/inbox/2026-12-05-upkeep-readme.md", "kind": "file",
+              "ts": "2026-12-05T03:40:00+00:00"}]
+    kept = upkeep_agent.skip_already_proposed(tasks, inbox)
+    assert [t["path"] for t in kept] == ["docs/a.md", "rules/x.md"]
+
+
+def test_bloated_docs_become_tasks_biggest_first() -> None:
+    files = [
+        {"path": "docs/small.md", "kind": "file", "size": 10 * 1024},
+        {"path": "docs/big.md", "kind": "file", "size": 60 * 1024},
+        {"path": "docs/huge.md", "kind": "file", "size": 139 * 1024},
+    ]
+    tasks = upkeep_agent.bloated_tasks(files, 40, "2026-12-12T00:00:00+00:00")
+    assert [t["path"] for t in tasks] == ["docs/huge.md", "docs/big.md"]
+    assert "archive/huge-history.md" in tasks[0]["detail"]
+
+
+def test_is_owner_only() -> None:
+    assert upkeep_agent.is_owner_only("README.md")
+    assert upkeep_agent.is_owner_only("owner/inbox/a.md")
+    assert not upkeep_agent.is_owner_only("docs/README.md")
+
+
+def test_decisions_are_never_bloat_tasks() -> None:
+    files = [{"path": "docs/decisions.md", "kind": "file", "size": 90 * 1024}]
+    assert upkeep_agent.bloated_tasks(files, 40, "2026-12-12T00:00:00+00:00") == []

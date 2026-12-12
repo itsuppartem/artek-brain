@@ -8,7 +8,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - **`append` action** (`brain_op(action="append")`, `brain append`, `POST /append`): add a Markdown chunk to the end of a document or section, or right under a section heading (`position="after_heading"`, for newest-first logs), without rewriting the document. The server appends to the latest version and retries on a race, so concurrent edits are not lost. Optional `base_version`; `touch_updated` refreshes `updated:` in frontmatter.
 - **`brain repair`**: writes full copies for versions left without stored content by older rollbacks, deletes and restores. Also runs at the start of `brain maintain`.
-- **`scripts/upkeep_agent.py`**: a nightly job that hands open upkeep tasks to a coding agent (opencode by default). For each document the agent checks notes written after its last edit, linked decisions and the code, then rewrites the document, confirms it with a concrete reason, or leaves a proposal in `owner/inbox/` for owner-only paths. It writes a summary note. The script is outside the core: the brain itself still makes no LLM calls.
+- **`scripts/upkeep_agent.py`**: a nightly job that hands open upkeep tasks to a coding agent (opencode by default). For each document the agent checks notes written after its last edit, linked decisions and the code, then rewrites the document, confirms it with a concrete reason, or leaves a proposal in `owner/inbox/` for owner-only paths. It writes a summary note. The script is outside the core: the brain itself still makes no LLM calls. It also hands over reference documents larger than `--bloat-kb` (50 KB) to be rewritten as current state with the chronology moved to `archive/<name>-history.md` (decision logs excepted), and it no longer files a new owner proposal every night for a document that already has one.
+
+### Changed
+
+- **Search keeps `archive/` out of the way.** Documents under `archive/` are left out of normal search results; they are shown only when nothing else matches (with `archived: true` and a note) or when `path_prefix` starts with `archive/`.
+- **Reference documents rank above notes.** At similar relevance, documents outside `notes/` (or with `type: reference`) come first, so agents land on the maintained answer instead of an old task note.
 
 ### Fixed
 
