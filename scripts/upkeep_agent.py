@@ -22,6 +22,7 @@ import datetime as dt
 import fcntl
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -129,6 +130,12 @@ def proposed_stems(inbox: list[dict]) -> dict[str, str]:
     return out
 
 
+def is_log(path: str, skip: tuple[str, ...]) -> bool:
+    """Журнал по природе: решения, журнал работ, история — их не переписывают в темы."""
+    stem = stem_of(path)
+    return stem in skip or stem == "history" or stem.endswith("-history")
+
+
 def stem_of(path: str) -> str:
     """Короткое имя документа: docs/modules/extension.md → extension."""
     return path.rsplit("/", 1)[-1].removesuffix(".md").lower()
@@ -145,17 +152,63 @@ def skip_already_proposed(tasks: list[dict], inbox: list[dict]) -> list[dict]:
             if not (is_owner_only(t["path"]) and stem_of(t["path"]) in proposed)]
 
 
+JOURNAL_SKIP = ("decisions", "work-log")
+JOURNAL_HEADING = re.compile(
+    r"^#{2,4} .*("
+    r"\b\d{1,2}\.\d{1,2}\.(?:20)?\d{2}\b|\b20\d{2}-\d{2}-\d{2}\b"  # дата
+    r"|\bPR\s*#?\d+|pull/\d+|#\d{2,4}\b"                         # номер PR
+    r"|ветк[аеи]\b|\bкоммит|\bbranch\b|\bcommit\b"                 # ветка, коммит
+    r"|обновлени[ея]|перекрывает|\bupdate\b"                        # приписки
+    r")",
+    re.IGNORECASE | re.MULTILINE,
+)
+JOURNAL_REASON = ("Похож на журнал ({n} разделов с датой, PR, веткой или «обновлением»): "
+                  "вплети их в разделы по темам как текущее состояние, хронологию — "
+                  "в archive/{stem}-history.md")
+
+
+def journal_headings(text: str) -> int:
+    """Сколько заголовков разделов выглядят как запись журнала, а не тема."""
+    return len(JOURNAL_HEADING.findall(text))
+
+
+def journal_tasks(docs: dict[str, str], limit: int, now: str) -> list[dict]:
+    """Псевдозадачи «вплести журнал в темы» для документов с журнальными разделами.
+
+    Ловит разрастание задолго до порога размера: документ на 20 КБ из разделов
+    «PR #N, дата» агенты читают так же плохо, как на 100 КБ.
+    """
+    out = []
+    for path, text in docs.items():
+        if is_log(path, JOURNAL_SKIP) or is_owner_only(path):
+            continue
+        n = journal_headings(text)
+        if n > limit:
+            out.append({"path": path, "created_at": now, "escalated": False,
+                        "detail": JOURNAL_REASON.format(n=n, stem=stem_of(path))})
+    return sorted(out, key=lambda t: -int(t["detail"].split("(")[1].split()[0]))
+
+
+def read_text(brain: str, project: Path, path: str) -> str:
+    """Текст текущей версии документа (пусто, если не прочитался)."""
+    res = run([brain, "--json", "read", path], project)
+    if res.returncode != 0:
+        return ""
+    return json.loads(res.stdout).get("content") or ""
+
+
 def bloated_tasks(files: list[dict], limit_kb: int, now: str,
-                  skip: tuple[str, ...] = ("decisions",)) -> list[dict]:
+                  skip: tuple[str, ...] = ("decisions", "work-log")) -> list[dict]:
     """Псевдозадачи «сжать» для разросшихся справочных документов.
 
-    Журналы решений (``skip``) не трогаем: там слова владельца, их не сжимают.
+    Журналы (``skip``) не трогаем: в журнале решений слова владельца, а журнал
+    работ по природе хронологический — его не сжимают, а архивируют по датам.
     """
     out = []
     for node in files:
         size = node.get("size") or 0
         if (size > limit_kb * 1024 and not is_owner_only(node["path"])
-                and stem_of(node["path"]) not in skip):
+                and not is_log(node["path"], skip)):
             out.append({"path": node["path"], "created_at": now, "escalated": False,
                         "detail": BLOAT_REASON.format(kb=size // 1024,
                                                       stem=stem_of(node["path"]))})
@@ -194,6 +247,10 @@ def main() -> int:
     ap.add_argument("--opencode", default=shutil.which("opencode") or "opencode")
     ap.add_argument("--bloat-kb", type=int, default=50,
                     help="документы docs/ больше этого размера отдать на сжатие (0 — выкл.)")
+    ap.add_argument("--journal-headings", type=int, default=5,
+                    help="больше стольких журнальных заголовков — отдать на переписывание (0 — выкл.)")
+    ap.add_argument("--bloat-prefix", action="append",
+                    help="папка со справочными документами для проверки размера (по умолчанию docs)")
     ap.add_argument("--dry-run", action="store_true", help="только показать задание")
     args = ap.parse_args()
 
@@ -210,7 +267,16 @@ def main() -> int:
     tasks = skip_already_proposed(open_tasks(args.brain, project),
                                   list_files(args.brain, project, "owner/inbox"))
     if args.bloat_kb:
-        tasks += bloated_tasks(list_files(args.brain, project, "docs"), args.bloat_kb, now)
+        files = [f for prefix in (args.bloat_prefix or ["docs"])
+                 for f in list_files(args.brain, project, prefix)]
+        tasks += bloated_tasks(files, args.bloat_kb, now)
+    if args.journal_headings:
+        files = [f for prefix in (args.bloat_prefix or ["docs"])
+                 for f in list_files(args.brain, project, prefix)]
+        files += list_files(args.brain, project, "status.md") + list_files(args.brain, project, "backlog.md")
+        texts = {f["path"]: read_text(args.brain, project, f["path"])
+                 for f in files if f["path"].endswith(".md")}
+        tasks += journal_tasks(texts, args.journal_headings, now)
     docs = group_by_doc(tasks, args.limit)
     if not docs:
         print("открытых задач нет")

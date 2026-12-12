@@ -72,3 +72,37 @@ def test_is_owner_only() -> None:
 def test_decisions_are_never_bloat_tasks() -> None:
     files = [{"path": "docs/decisions.md", "kind": "file", "size": 90 * 1024}]
     assert upkeep_agent.bloated_tasks(files, 40, "2026-12-12T00:00:00+00:00") == []
+
+
+def test_work_log_is_never_bloat_task() -> None:
+    files = [{"path": "projects/x/work-log.md", "kind": "file", "size": 170 * 1024}]
+    assert upkeep_agent.bloated_tasks(files, 50, "2026-12-12T00:00:00+00:00") == []
+
+
+def test_journal_headings_counts_log_style_sections() -> None:
+    text = """# Задачи
+## Виды задач
+## Раздача
+## Старший объясняет просрочку (PR #176, 02.12.2026)
+## Личная страница /m (07.12.2026, PR #242)
+## Обновление 11.12.2026 ~16:50 (перекрывает строку выше)
+## Права кнопок бота (решение 11.12.2026, ветка fix/bot-assign-perm)
+### 11.12.2026: жалобы старшего
+"""
+    assert upkeep_agent.journal_headings(text) == 5
+
+
+def test_journal_tasks_skip_logs_and_small_counts() -> None:
+    log = "\n".join(f"## {d:02d}.12.2026: работа" for d in range(1, 12))
+    docs = {"docs/a.md": log, "projects/x/work-log.md": log, "docs/b.md": "## Тема\n## PR #1"}
+    tasks = upkeep_agent.journal_tasks(docs, 5, "2026-12-12T00:00:00+00:00")
+    assert [t["path"] for t in tasks] == ["docs/a.md"]
+    assert "archive/a-history.md" in tasks[0]["detail"]
+
+
+def test_history_docs_are_logs() -> None:
+    log = "\n".join(f"## {d:02d}.12.2026: работа" for d in range(1, 12))
+    docs = {"docs/history.md": log, "archive/schedule-history.md": log}
+    assert upkeep_agent.journal_tasks(docs, 5, "2026-12-12T00:00:00+00:00") == []
+    files = [{"path": "docs/history.md", "kind": "file", "size": 90 * 1024}]
+    assert upkeep_agent.bloated_tasks(files, 50, "2026-12-12T00:00:00+00:00") == []

@@ -48,6 +48,8 @@ The memory has been the working memory of a production project (a cash-desk web 
 
 Version 0.2 addresses exactly these: TTL-based aging, the "docs behind notes" detector, a brief with a "check before relying" block, a compaction hook, any-word search fallback, line-based truncation with the list of unread sections, and per-session/client attribution in the audit log.
 
+A month in, the opposite failure showed up: reference docs were updated, but by appending. Each task added a section "PR #N, date" to the end, so a 10 KB doc grew into a 139 KB changelog with the same topic in five places, `status.md` carried "update (overrides the row above)" blocks, and 72% of reads went to ~360 task notes instead of docs. Agents answered from whichever section they hit first and got stale facts. Fresh-by-TTL said 99%. The fix: a written rule that a reference doc describes the current state and the chronology goes to `archive/<name>-history.md` (now part of the `AGENTS.md` block `brain setup` writes); search that ranks reference docs above notes and hides `archive/`; and a nightly job (`scripts/upkeep_agent.py`) that hands log-shaped or oversized docs to an agent to rewrite by topic. Asked the same question before and after the cleanup, an agent went from reading one doc in 15 chunks with three wrong facts to reading three docs and getting them right.
+
 ## Quick start
 
 ```bash
