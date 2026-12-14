@@ -113,3 +113,18 @@ def test_history_path_and_dated_decision_logs() -> None:
     assert upkeep_agent.history_path("projects/ae/infra/net.md") == "archive/ae/net-history.md"
     assert upkeep_agent.is_log("projects/ae/decisions-2026-11-10.md", upkeep_agent.JOURNAL_SKIP)
     assert not upkeep_agent.is_log("docs/decision-tree.md", upkeep_agent.JOURNAL_SKIP)
+
+
+def test_closed_prefix_rule_in_prompt() -> None:
+    docs = upkeep_agent.OrderedDict([("projects/ae/closed/x.md", ["устарел"])])
+    plain = upkeep_agent.build_prompt(docs, [], "2026-12-14")
+    assert "Закрытые папки" not in plain
+    prompt = upkeep_agent.build_prompt(docs, [], "2026-12-14", ["projects/ae/closed"])
+    assert "Закрытые папки: projects/ae/closed/." in prompt
+    assert "<папка>/notes/2026-12-14-upkeep.md" in prompt
+    assert upkeep_agent.history_path(
+        "projects/ae/closed/net.md", ("projects/ae/closed",)
+    ) == "projects/ae/closed/archive/net-history.md"
+    assert upkeep_agent.history_path("projects/ae/net.md", ("projects/ae/closed",)) == (
+        "archive/ae/net-history.md"
+    )
