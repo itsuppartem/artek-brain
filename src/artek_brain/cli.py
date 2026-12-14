@@ -355,7 +355,7 @@ def _parser() -> argparse.ArgumentParser:
         "--scope",
         action="append",
         default=None,
-        help="Право вида docs:write или docs:read; можно повторять.",
+        help="Право вида docs:write, docs:read или закрытая папка docs/x:deny; можно повторять.",
     )
     create.add_argument("--ttl", type=float, default=None, help="Срок жизни в секундах.")
     revoke = token_sub.add_parser("revoke", help="отозвать токен")

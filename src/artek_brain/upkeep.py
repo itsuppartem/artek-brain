@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Callable
 
 from .errors import NotFoundError, ValidationError
 
@@ -781,22 +781,23 @@ class Upkeep:
                 result[path] = "; ".join(parts)
         return result
 
-    def brief_lines(self, limit: int = 5) -> list[str]:
-        """Строки брифа про открытые задачи."""
+    def brief_lines(
+        self, limit: int = 5, can_read: Callable[[str], bool] | None = None
+    ) -> list[str]:
+        """Строки брифа про открытые задачи (без путей, закрытых для токена)."""
+        visible = can_read or (lambda _path: True)
         with self.store._lock:
             self.store._ensure_open()
-            total = self.store._conn.execute(
-                "SELECT COUNT(*) AS n FROM upkeep_tasks WHERE status='open'"
-            ).fetchone()["n"]
             rows = self.store._conn.execute(
                 """
                 SELECT * FROM upkeep_tasks WHERE status='open'
                 ORDER BY CASE kind WHEN 'decision_changed' THEN 0
                                    WHEN 'rule_conflict' THEN 1 ELSE 2 END, created_at, id
-                LIMIT ?
-                """,
-                (limit,),
+                """
             ).fetchall()
+        rows = [row for row in rows if visible(row["path"])]
+        total = len(rows)
+        rows = rows[:limit]
         if not total:
             return []
         lines = [f"Задачи на обновление памяти: {total}"]
