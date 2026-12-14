@@ -488,13 +488,20 @@ class Coordination:
         )
 
     def brief(
-        self, agent_name: str, *, limit: int = 3000, upkeep_lines: list[str] | None = None
+        self,
+        agent_name: str,
+        *,
+        limit: int = 3000,
+        upkeep_lines: list[str] | None = None,
+        can_read: Callable[[str], bool] | None = None,
     ) -> str:
         """Короткий детерминированный бриф для нового агента.
 
         Где ориентир, кто сейчас работает, последние правки памяти и
         непрочитанный inbox. Длина не превышает limit символов.
+        can_read скрывает пути, закрытые для токена (области deny).
         """
+        visible = can_read or (lambda _path: True)
         name = self._require_name(agent_name, "agent_name")
         if not isinstance(limit, int) or isinstance(limit, bool) or limit < 200:
             raise ValidationError(
@@ -508,9 +515,10 @@ class Coordination:
                 """
                 SELECT path, author, n, ts, reason FROM versions
                 ORDER BY ts DESC, id DESC
-                LIMIT 8
+                LIMIT 80
                 """
             ).fetchall()
+            change_rows = [row for row in change_rows if visible(row["path"])][:8]
             unread_rows = self._conn.execute(
                 """
                 SELECT * FROM messages
@@ -531,6 +539,7 @@ class Coordination:
             fresh = freshness(self._store)
         except Exception:  # pragma: no cover - бриф не должен падать из-за метрик
             fresh = []
+        fresh = [item for item in fresh if visible(item["path"])]
         existing = {item["path"] for item in fresh}
         anchors = [path for path in aging.brief_paths if path in existing]
         lines: list[str] = [

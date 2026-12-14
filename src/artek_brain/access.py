@@ -23,6 +23,8 @@ from .errors import PermissionDenied, ValidationError
 
 ROLES = ("owner", "human", "agent", "auditor")
 LEVELS = {"read": 1, "write": 2, "admin": 3}
+# Уровень deny закрывает префикс целиком: перекрывает любые read/write/admin.
+DENY = "deny"
 _PROTECTED_PREFIXES = ("owner", "rules", "approved", "scoring", "hidden")
 _PROTECTED_EXACT = ("README", "README.md")
 _HIDDEN_PREFIX = "hidden"
@@ -198,9 +200,16 @@ class Principal:
     scopes: tuple[Scope, ...]
     expires_at: str | None = None
 
+    def denied(self, path: str) -> bool:
+        """Закрыт ли путь для токена областью deny (её не перекрывают другие права)."""
+        return any(scope.level == DENY and scope.covers(path) for scope in self.scopes)
+
     def _has(self, path: str, level: str) -> bool:
+        if self.denied(path):
+            return False
         need = LEVELS[level]
         return any(
+            scope.level != DENY and
             scope.covers(path) and LEVELS[scope.level] >= need
             for scope in self.scopes
         )
@@ -238,7 +247,9 @@ class Principal:
         if self.role == "auditor":
             return False
         need = LEVELS["write"]
-        return any(LEVELS[scope.level] >= need for scope in self.scopes)
+        return any(
+            scope.level != DENY and LEVELS[scope.level] >= need for scope in self.scopes
+        )
 
     def as_dict(self) -> dict[str, Any]:
         """Представить принципала словарём (без токена и хеша)."""
@@ -272,10 +283,15 @@ def _normalize_scope(item: Any) -> Scope:
         )
     prefix = prefix.strip().replace("\\", "/").strip("/")
     normalized_level = str(level).strip().lower() if level is not None else ""
-    if normalized_level not in LEVELS:
+    if normalized_level not in LEVELS and normalized_level != DENY:
         raise ValidationError(
             f"Некорректный уровень scope «{level}».",
-            hint="Уровень должен быть read, write или admin.",
+            hint="Уровень должен быть read, write, admin или deny.",
+        )
+    if normalized_level == DENY and not prefix:
+        raise ValidationError(
+            "deny на всё хранилище бессмысленен.",
+            hint="Укажите папку, например projects/x/closed:deny.",
         )
     return Scope(prefix=prefix, level=normalized_level)
 
@@ -291,7 +307,7 @@ def _as_scope_list(scopes: Iterable[Any] | Any | None) -> list[Any]:
             len(scopes) == 2
             and isinstance(scopes[0], str)
             and isinstance(scopes[1], str)
-            and scopes[1].strip().lower() in LEVELS
+            and (scopes[1].strip().lower() in LEVELS or scopes[1].strip().lower() == DENY)
         ):
             return [scopes]
         return list(scopes)

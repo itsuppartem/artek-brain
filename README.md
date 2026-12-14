@@ -12,7 +12,7 @@ Agents (Claude Code, opencode, Cursor) lose context between sessions and overwri
 
 - **Versioned documents.** Markdown with frontmatter. Every write is a new version with author, reason, sha256 and diff. Roll back a document, a version, one author's edits over a period, or a bad batch.
 - **Explicit conflicts.** Writes carry `base_version`; on mismatch the write is refused with the current version number, the conflicting sections and a diff. Edits to different sections merge, edits to the same section conflict.
-- **Access control.** Read, write and admin rights by path prefix; scoped agent tokens with TTL and revocation. Agents cannot change `rules/`, `owner/` or approved documents; they leave proposals in `owner/inbox` for a human to approve.
+- **Access control.** Read, write and admin rights by path prefix; scoped agent tokens with TTL and revocation. A `deny` scope closes a folder for one token completely (for example `--scope :write --scope projects/x/closed:deny`): that token cannot read, search, list, write or see it in briefs and upkeep tasks, while other tokens work as usual. Agents cannot change `rules/`, `owner/` or approved documents; they leave proposals in `owner/inbox` for a human to approve.
 - **Secret scanning.** Writes containing keys, tokens or PEM blocks are rejected; secrets are stripped from logs.
 - **Search and navigation.** SQLite FTS5 (BM25) with filters, outlines with section sizes, reads by section or token budget, links and backlinks, "what changed since my last visit".
 - **Audit and metrics.** Every action is logged, searches included: who, what, when, why, from which session and client (MCP sessions from Claude Code and opencode are labelled automatically).

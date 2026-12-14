@@ -821,12 +821,13 @@ class Service:
         limit: int = 100,
     ) -> dict[str, Any]:
         """Задачи на обновление памяти."""
-        self.principal(token)
+        principal = self.principal(token)
         self._sync_upkeep()
         normalized = self.store._normalize_path(path) if path else None
         items = self.upkeep.tasks(
             path=normalized, status=status, limit=_as_int(limit, "limit") or 100
         )
+        items = [item for item in items if principal.can_read(item["path"])]
         return {"status": status, "count": len(items), "items": items}
 
     def upkeep_sync(self, token: str | None) -> dict[str, Any]:
@@ -1235,7 +1236,9 @@ class Service:
 
     def who_knows(self, token: str | None, path: str) -> dict[str, Any] | None:
         """Кто последним менял путь."""
-        self.principal(token)
+        principal = self.principal(token)
+        if not principal.can_read(self.store._normalize_path(path)):
+            return None
         return _jsonable(self.coord.who_knows(path))
 
     # ------------------------------------------------------------------
@@ -1292,14 +1295,15 @@ class Service:
     # ------------------------------------------------------------------
     # Письма, присутствие и бриф
     # ------------------------------------------------------------------
-    def _brief(self, name: str, limit: int) -> str:
+    def _brief(self, name: str, limit: int, principal: Principal | None = None) -> str:
         """Бриф с задачами на обновление; показ пишется в журнал."""
+        can_read = principal.can_read if principal is not None else None
         self._sync_upkeep(max_age=0)
         try:
-            lines = self.upkeep.brief_lines()
+            lines = self.upkeep.brief_lines(can_read=can_read)
         except (sqlite3.Error, OSError, ValueError):
             lines = []
-        text = self.coord.brief(name, limit=limit, upkeep_lines=lines)
+        text = self.coord.brief(name, limit=limit, upkeep_lines=lines, can_read=can_read)
         if lines or "Проверь перед опорой" in text:
             self._log_warning(name, "brief", None, {"lines": len(lines)}, None, None)
         return text
@@ -1321,7 +1325,10 @@ class Service:
                 )
             )
         if action in ("who_knows", "who"):
-            return _jsonable(self.coord.who_knows(str(params.get("path") or "")))
+            target = str(params.get("path") or "")
+            if target and not principal.can_read(self.store._normalize_path(target)):
+                return None
+            return _jsonable(self.coord.who_knows(target))
         if action == "send":
             return _jsonable(
                 self.coord.send(
@@ -1347,7 +1354,9 @@ class Service:
         if action == "brief":
             return {
                 "agent": name,
-                "brief": self._brief(name, _as_int(params.get("limit"), "limit") or 2000),
+                "brief": self._brief(
+                    name, _as_int(params.get("limit"), "limit") or 2000, principal
+                ),
             }
         raise ValidationError(
             f"Неизвестное действие «{action}».",
@@ -1474,6 +1483,8 @@ class Service:
         return {
             "agent": principal.name,
             "brief": self.coord.brief(
-                principal.name, limit=_as_int(limit, "limit") or 2000
+                principal.name,
+                limit=_as_int(limit, "limit") or 2000,
+                can_read=principal.can_read,
             ),
         }
