@@ -138,11 +138,16 @@ def is_log(path: str, skip: tuple[str, ...]) -> bool:
             or stem == "history" or stem.endswith("-history"))
 
 
-def history_path(path: str) -> str:
+def history_path(path: str, closed: tuple[str, ...] = ()) -> str:
     """Куда писать хронологию документа: archive/<проект>/<имя>-history.md.
 
     docs/x.md → archive/x-history.md; projects/p/…/x.md → archive/p/x-history.md.
+    Документ из закрытой папки — в её же archive/, чтобы хронология не открылась.
     """
+    for prefix in closed:
+        prefix = prefix.strip("/")
+        if path.startswith(prefix + "/"):
+            return f"{prefix}/archive/{stem_of(path)}-history.md"
     parts = path.split("/")
     sub = f"{parts[1]}/" if parts[0] == "projects" and len(parts) > 2 else ""
     return f"archive/{sub}{stem_of(path)}-history.md"
@@ -184,7 +189,8 @@ def journal_headings(text: str) -> int:
     return len(JOURNAL_HEADING.findall(text))
 
 
-def journal_tasks(docs: dict[str, str], limit: int, now: str) -> list[dict]:
+def journal_tasks(docs: dict[str, str], limit: int, now: str,
+                  closed: tuple[str, ...] = ()) -> list[dict]:
     """Псевдозадачи «вплести журнал в темы» для документов с журнальными разделами.
 
     Ловит разрастание задолго до порога размера: документ на 20 КБ из разделов
@@ -197,7 +203,7 @@ def journal_tasks(docs: dict[str, str], limit: int, now: str) -> list[dict]:
         n = journal_headings(text)
         if n > limit:
             out.append({"path": path, "created_at": now, "escalated": False,
-                        "detail": JOURNAL_REASON.format(n=n, history=history_path(path))})
+                        "detail": JOURNAL_REASON.format(n=n, history=history_path(path, closed))})
     return sorted(out, key=lambda t: -int(t["detail"].split("(")[1].split()[0]))
 
 
@@ -210,7 +216,8 @@ def read_text(brain: str, project: Path, path: str) -> str:
 
 
 def bloated_tasks(files: list[dict], limit_kb: int, now: str,
-                  skip: tuple[str, ...] = ("decisions", "work-log")) -> list[dict]:
+                  skip: tuple[str, ...] = ("decisions", "work-log"),
+                  closed: tuple[str, ...] = ()) -> list[dict]:
     """Псевдозадачи «сжать» для разросшихся справочных документов.
 
     Журналы (``skip``) не трогаем: в журнале решений слова владельца, а журнал
@@ -223,7 +230,7 @@ def bloated_tasks(files: list[dict], limit_kb: int, now: str,
                 and not is_log(node["path"], skip)):
             out.append({"path": node["path"], "created_at": now, "escalated": False,
                         "detail": BLOAT_REASON.format(kb=size // 1024,
-                                                      history=history_path(node["path"]))})
+                                                      history=history_path(node["path"], closed))})
     return sorted(out, key=lambda t: -int(t["detail"].split("(")[1].split()[0]))
 
 
@@ -238,11 +245,30 @@ def group_by_doc(tasks: list[dict], limit: int) -> "OrderedDict[str, list[str]]"
     return docs
 
 
-def build_prompt(docs: "OrderedDict[str, list[str]]", code: list[str], today: str) -> str:
-    """Собрать задание агенту."""
+CLOSED_RULE = """
+Закрытые папки: {closed}. Их не видят часть агентов (токены с deny).
+Итоги по документам из них пиши в заметку <папка>/notes/{today}-upkeep.md внутри
+той же закрытой папки, а в открытые документы и notes/ их содержание, названия
+и причины правок не переноси. Хронология закрытого документа — тоже внутри
+его папки: <папка>/archive/<имя>-history.md.
+"""
+
+
+def build_prompt(
+    docs: "OrderedDict[str, list[str]]",
+    code: list[str],
+    today: str,
+    closed: list[str] | None = None,
+) -> str:
+    """Собрать задание агенту; closed — папки, закрытые для части агентов."""
     lines = [f"- {p}: " + "; ".join(reasons) for p, reasons in docs.items()]
     code_lines = [f"- {c}" for c in code] or ["- (не указан: сверяй только с заметками)"]
-    return PROMPT.format(today=today, docs="\n".join(lines), code="\n".join(code_lines))
+    prompt = PROMPT.format(today=today, docs="\n".join(lines), code="\n".join(code_lines))
+    if closed:
+        prompt += CLOSED_RULE.format(
+            closed=", ".join(c.rstrip("/") + "/" for c in closed), today=today
+        )
+    return prompt
 
 
 def main() -> int:
@@ -261,6 +287,9 @@ def main() -> int:
                     help="документы docs/ больше этого размера отдать на сжатие (0 — выкл.)")
     ap.add_argument("--journal-headings", type=int, default=5,
                     help="больше стольких журнальных заголовков — отдать на переписывание (0 — выкл.)")
+    ap.add_argument("--closed-prefix", action="append", default=[],
+                    help="папка памяти, закрытая для части агентов (scope deny): "
+                         "итоги по ней не попадут в открытые заметки")
     ap.add_argument("--bloat-prefix", action="append",
                     help="папка со справочными документами для проверки размера (по умолчанию docs)")
     ap.add_argument("--dry-run", action="store_true", help="только показать задание")
@@ -284,20 +313,20 @@ def main() -> int:
     if args.bloat_kb:
         files = [f for prefix in (args.bloat_prefix or ["docs"])
                  for f in list_files(args.brain, project, prefix)]
-        tasks += bloated_tasks(files, args.bloat_kb, now)
+        tasks += bloated_tasks(files, args.bloat_kb, now, closed=tuple(args.closed_prefix))
     if args.journal_headings:
         files = [f for prefix in (args.bloat_prefix or ["docs"])
                  for f in list_files(args.brain, project, prefix)]
         files += list_files(args.brain, project, "status.md") + list_files(args.brain, project, "backlog.md")
         texts = {f["path"]: read_text(args.brain, project, f["path"])
                  for f in files if f["path"].endswith(".md")}
-        tasks += journal_tasks(texts, args.journal_headings, now)
+        tasks += journal_tasks(texts, args.journal_headings, now, tuple(args.closed_prefix))
     docs = group_by_doc(tasks, args.limit)
     if not docs:
         print("открытых задач нет")
         return 0
     today = dt.datetime.now().strftime("%Y-%m-%d")
-    prompt = build_prompt(docs, args.code, today)
+    prompt = build_prompt(docs, args.code, today, args.closed_prefix)
     print(f"{today}: на разбор {len(docs)} док.: {', '.join(docs)}", flush=True)
     if args.dry_run:
         print(prompt)
