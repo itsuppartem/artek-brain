@@ -1,0 +1,66 @@
+namespace checker
+
+// Each history starts from v1, with two requests and a final read.
+// No response means an indeterminate call. Never invent a failure or success for it.
+@derive(Copy, std.Json)
+priv struct Observation {
+    op: u64, reply: u64, version: u64, a: u64, b: u64, log: u64,
+}
+@derive(Copy, std.Json)
+priv struct Timed {
+    start: u64, end: u64, obs: Observation,
+}
+@derive(Copy)
+priv struct Contract {}
+
+impl verify.Named<Observation> for Contract {
+    fn action_name(_m: Self, r: Observation) -> str { "op-${r.op}" }
+}
+
+impl verify.Model<State, Observation> for Contract {
+    fn init(_m: Self, mut out: Vec<State>) { out.push(State { role: 0 }) }
+    // The history, not a generated action alphabet, drives try_linearizable.
+    fn actions(_m: Self, _s: State, mut _out: Vec<Observation>) {}
+    fn step(_m: Self, s: State, r: Observation) -> Option<State> {
+        if r.op == 0 {
+            if s.a == r.a && s.b == r.b && s.log == r.log && s.version == r.version { return .Some(s) }
+            return .None
+        }
+        let t = transition(s, r.op, Fault.Healthy)
+        if r.reply == 0 || (r.reply == t.result && r.version == t.version) { return .Some(t) }
+        .None
+    }
+}
+
+priv fn judge(batch: Vec<Timed>) -> str {
+    let calls: Vec<verify.Call<Observation>> = []
+    let client: u16 = 0
+    for entry in batch {
+        if entry.obs.reply == 0 {
+            calls.push(verify.Call.indeterminate(client, entry.start, 0, entry.obs))
+        } else {
+            calls.push(verify.Call.completed(client, entry.start, entry.end, 0, entry.obs))
+        }
+        client += 1
+    }
+    let verdict = verify.spec<Contract, State, Observation>(Contract {}).try_linearizable(move calls, .{ name: "race" })
+    match verdict {
+        .Proved { stats: .Linear { .. } } => "Proved",
+        .Violated { id, .. } => if id.kind is .Linearizability { "Violated" } else { id.text() },
+        .Bounded { .. } => "Bounded",
+        .Sampled { .. } => "Sampled",
+        .Unknown { .. } => "Unknown",
+        _ => "unexpected proof",
+    }
+}
+
+priv fn histories() needs { std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad } {
+    let input = std.io.StdinLineReader.new(.{})
+    loop {
+        let .Some(line) = input.next_line()? else { break }
+        let batch = std.json.decode<Vec<Timed>>(line)?
+        let answer = judge(batch)
+        std.sys.Stdio.write_out("${std.json.encode(answer)}\n")?
+    }
+}

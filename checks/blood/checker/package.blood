@@ -1,0 +1,6 @@
+Package {
+    name: "checker"
+    version: "0.1.0"
+    entry: "checker.main"
+    deps: [Dep { name: "verify", source: .Path { path: "../verify" } }]
+}

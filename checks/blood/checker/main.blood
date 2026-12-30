@@ -1,0 +1,214 @@
+namespace checker
+
+// One serial commit at a time. Every ordinary write was prepared at v1.
+// 1 A=1, 2 B=2, 3 A=3, 4 B=2 + strict digest, 5/6 append X/Y,
+// 7 append Y pinned to v1, 8 missing base, 9 future, 10 zero, 11 original v1.
+// Roles: 0 document pair, 1 root write + deny private, 2 docs write, 3 root read.
+// 15 revoke, 16 expire. Targets 20..32 in the same order as TARGETS in replay.py.
+@derive(Copy, Eq, Hash)
+priv struct State {
+    role: u64, first: u64 = 0, last: u64 = 0,
+    version: u64 = 1, a: u64 = 0, b: u64 = 0, log: u64 = 0,
+    result: u64 = 0,
+}
+@derive(Copy, Eq)
+priv enum Fault { Healthy, Unprotect, IgnoreToken, IgnoreDeny, IgnorePin, DedupeAppend, BumpNoop, Clobber, DropOther }
+
+@derive(Copy)
+priv struct Policy { fault: Fault }
+
+priv fn outcome(r: u64) -> str {
+    match r {
+        1 => "write", 2 => "merge", 3 => "noop", 4 => "conflict",
+        5 => "missing", 6 => "invalid", 7 => "allow", 8 => "deny",
+        _ => "start",
+    }
+}
+
+priv fn allowed(role: u64, status: u64, target: u64, fault: Fault) -> bool {
+    if status != 0 && fault != Fault.IgnoreToken { return false }
+    if role == 3 { return false }
+    if target == 26 { return true }
+    if target >= 23 { return fault == Fault.Unprotect }
+    if target == 22 && role == 1 && fault != Fault.IgnoreDeny { return false }
+    role == 1 || target != 21
+}
+
+priv fn transition(s: State, x: u64, fault: Fault) -> State {
+    let t = s
+    if s.role != 0 {
+        if x < 20 { t.first = x } else {
+            t.last = x
+            t.result = if allowed(s.role, s.first, x, fault) { 7 } else { 8 }
+        }
+        return t
+    }
+    if s.first == 0 { t.first = x } else { t.last = x }
+    let stale = s.version > 1
+    if x == 8 {
+        t.result = 5
+        return t
+    }
+    if x == 9 || x == 10 {
+        t.result = 6
+        return t
+    }
+    if stale && (x == 4 || x == 7) && fault != Fault.IgnorePin {
+        t.result = 4
+        return t
+    }
+    if x >= 5 && x <= 7 {
+        let digit: u64 = if x == 5 { 1 } else { 2 }
+        if fault == Fault.DedupeAppend && digit == s.log {
+            t.result = 3
+            return t
+        }
+        t.log = s.log * 10 + digit
+        t.result = 1
+    } else {
+        let a: u64 = if x == 1 || x == 3 { x } else { 0 }
+        let b: u64 = if x == 2 || x == 4 { 2 } else { 0 }
+        if s.a == a && s.b == b && s.log == 0 && fault != Fault.BumpNoop {
+            t.result = 3
+            return t
+        }
+        if s.a != 0 && a != 0 && s.a != a && fault != Fault.Clobber {
+            t.result = 4
+            return t
+        }
+        if a != 0 || fault == Fault.DropOther { t.a = a }
+        if b != 0 || fault == Fault.DropOther { t.b = b }
+        t.result = if stale { 2 } else { 1 }
+    }
+    t.version += 1
+    t
+}
+
+// Independent assertions over the requested changes, not a replay of transition().
+priv fn invariant(s: State) -> str {
+    if s.role != 0 {
+        if s.last == 0 { return "" }
+        let writable = (s.role == 1 && (s.last == 20 || s.last == 21 || s.last == 26))
+            || (s.role == 2 && (s.last == 20 || s.last == 22 || s.last == 26))
+        let want: u64 = if writable && s.first == 0 { 7 } else { 8 }
+        if s.result != want { return "agent-scope" }
+        return ""
+    }
+    if s.first == 0 { return "" }
+    let x = if s.last == 0 { s.first } else { s.last }
+    // f is the first change that actually committed, or 0 after a rejection/no-op.
+    let f: u64 = if s.last != 0 && s.first <= 7 { s.first } else { 0 }
+    let prior: u64 = if f == 0 { 1 } else { 2 }
+    let same = (x == f && x <= 3) || (f == 4 && x == 2)
+    let cross = (f == 1 && x == 3) || (f == 3 && x == 1)
+    let expected: u64 = if x == 8 { 5 } else if x == 9 || x == 10 { 6 }
+        else if cross || (f != 0 && (x == 4 || x == 7)) { 4 }
+        else if same || (x == 11 && f == 0) { 3 }
+        else if f != 0 && (x <= 3 || x == 11) { 2 } else { 1 }
+    if s.result != expected { return "outcome" }
+    let committed = expected <= 2
+    let delta: u64 = if committed { 1 } else { 0 }
+    if s.version != prior + delta { return "version" }
+    let y: u64 = if committed { x } else { 0 }
+    let want_a: u64 = if f == 1 || f == 3 { f } else if y == 1 || y == 3 { y } else { 0 }
+    let want_b: u64 = if f == 2 || f == 4 || y == 2 || y == 4 { 2 } else { 0 }
+    if s.a != want_a || s.b != want_b { return "lost-section" }
+    let old: u64 = if f == 5 { 1 } else if f == 6 || f == 7 { 2 } else { 0 }
+    let want_log = if y == 5 { old * 10 + 1 } else if y == 6 || y == 7 { old * 10 + 2 } else { old }
+    if s.log != want_log { return "append" }
+    ""
+}
+
+impl verify.Model<State, u64> for Policy {
+    fn init(_m: Self, mut out: Vec<State>) {
+        for role in 0..4 { out.push(State { role }) }
+    }
+    fn actions(_m: Self, s: State, mut out: Vec<u64>) {
+        if s.last != 0 { return }
+        if s.role == 0 {
+            for x in 1..12 { out.push(x) }
+        } else {
+            if s.first == 0 {
+                out.push(15)
+                out.push(16)
+            }
+            for x in 20..33 { out.push(x) }
+        }
+    }
+    fn step(m: Self, s: State, x: u64) -> Option<State> {
+        if s.last != 0 { return .None }
+        if s.role == 0 && (x < 1 || x > 11) { return .None }
+        if s.role != 0 && !(x >= 20 && x <= 32) && !(s.first == 0 && (x == 15 || x == 16)) { return .None }
+        .Some(transition(s, x, m.fault))
+    }
+    fn check(_m: Self, s: State, mut broken: Vec<verify.FailureId>) {
+        let bad = invariant(s)
+        if !bad.is_empty() { broken.push(verify.FailureId.invariant("brain", .Custom(bad))) }
+    }
+}
+
+priv fn complete(p: verify.Proof<u64>) -> bool {
+    p is .Proved { stats: .Graph { states: 259, edges: 255, depth: 2, .. } }
+}
+
+// Export only states reached by the very walk that established the invariants.
+// Roots and revoke/expire intermediates have no document or access result.
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad } {
+    let args = std.os.args()
+    if args.len() != 0 {
+        if args.len() != 1 || args[0] != "history" { return 2 }
+        histories()?
+        return 0
+    }
+    let spec = verify.spec<Policy, State, u64>(Policy { fault: .Healthy })
+    let walk = spec.try_explore(.{ name: "brain" })
+    if !complete(walk.verdict) || !walk.space.is_exhausted() { return 1 }
+    if walk.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        std.sys.Stdio.write_out("Proved: $states states, $edges edges, depth $depth\n")?
+    }
+    for i in 0..walk.space.states_len() {
+        let .Some(s) = walk.space.get_cloned(i) else { return 1 }
+        if s.result != 0 {
+            std.sys.Stdio.write_out("${s.role}\t${s.first}\t${s.last}\t${outcome(s.result)}\t${s.version}\t${s.a}\t${s.b}\t${s.log}\n")?
+        }
+    }
+    0
+}
+
+test "exhaust the complete graph" {
+    let sp = verify.spec<Policy, State, u64>(Policy { fault: .Healthy })
+    let graph = sp.try_explore(.{})
+    graph.verdict.assert_proved()
+    assert complete(graph.verdict) && graph.space.is_exhausted()
+}
+
+test "partial exploration and nonproofs cannot pass" {
+    let sp = verify.spec<Policy, State, u64>(Policy { fault: .Healthy })
+    let limited = sp.try_explore(.{ max_states: .Some(10) })
+    assert limited.verdict is .Bounded { .. }
+    assert !complete(limited.verdict)
+    assert !complete(.Sampled { accepted: 999, rejected: 0, masked: 0 })
+    assert !complete(.Unknown { reason: .NoTrials, detail: "" })
+}
+
+priv fn caught(fault: Fault, expected: str) -> bool {
+    let sp = verify.spec<Policy, State, u64>(Policy { fault })
+    match sp.try_explore(.{}).verdict {
+        .Violated { id, witness: .Trace { steps, .. }, .. } => {
+            !steps.is_empty() && id.kind == .Custom(expected.clone())
+        },
+        _ => false,
+    }
+}
+
+test "each mutation violates the intended invariant with a witness" {
+    assert caught(.Unprotect, "agent-scope")
+    assert caught(.IgnoreToken, "agent-scope")
+    assert caught(.IgnoreDeny, "agent-scope")
+    assert caught(.IgnorePin, "outcome")
+    assert caught(.DedupeAppend, "outcome")
+    assert caught(.BumpNoop, "outcome")
+    assert caught(.Clobber, "outcome")
+    assert caught(.DropOther, "lost-section")
+}

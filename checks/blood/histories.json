@@ -1,0 +1,15 @@
+[
+  {"name":"different sections", "calls":[[1,"write",2],[2,"merge",3]], "final":[3,1,2,0], "expect":"Proved"},
+  {"name":"B finished first", "calls":[[1,"merge",3],[2,"write",2]], "final":[3,1,2,0], "expect":"Proved"},
+  {"name":"same section", "calls":[[1,"write",2],[3,"conflict",2]], "final":[2,1,0,0], "expect":"Proved"},
+  {"name":"same content", "calls":[[1,"write",2],[1,"noop",2]], "final":[2,1,0,0], "expect":"Proved"},
+  {"name":"two appends", "calls":[[5,"write",2],[6,"write",3]], "final":[3,0,0,12], "expect":"Proved"},
+  {"name":"two equal appends", "calls":[[5,"write",2],[5,"write",3]], "final":[3,0,0,11], "expect":"Proved"},
+  {"name":"explicit stale append", "calls":[[1,"write",2],[7,"conflict",2]], "final":[2,1,0,0], "expect":"Proved"},
+  {"name":"lost section", "calls":[[1,"write",2],[2,"merge",3]], "final":[3,0,2,0], "expect":"Violated"},
+  {"name":"same section overwritten", "calls":[[1,"write",2],[3,"write",3]], "final":[3,3,0,0], "expect":"Violated"},
+  {"name":"duplicate version error", "calls":[[1,"write",2],[2,"sqlite-error",0]], "final":[2,1,0,0], "expect":"Violated"},
+  {"name":"collapsed append", "calls":[[5,"write",2],[5,"noop",2]], "final":[2,0,0,1], "expect":"Violated"},
+  {"name":"stale append merged", "calls":[[1,"write",2],[7,"merge",3]], "final":[3,1,0,2], "expect":"Violated"},
+  {"name":"real time prevents reverse order", "calls":[[1,"merge",3],[2,"write",2]], "overlap":false, "final":[3,1,2,0], "expect":"Violated"}
+]

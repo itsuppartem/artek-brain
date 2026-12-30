@@ -82,10 +82,17 @@ On disk: 15.6 MB including indexes and WAL.
 ## Tests
 
 ```bash
-uv run pytest -q                              # 185 tests, sandbox tests skipped
+uv run pytest -q                              # default suite, sandbox tests skipped
 BRAIN_SANDBOX_TESTS=1 uv run pytest -q        # plus sandbox tests (use systemd-run)
 uv run pytest -m load                          # load tests
 ```
+
+For changes to write conflicts, append or access control, run the optional
+[Blood model and Brain replay](docs/blood.md) with
+`uv run --frozen python checks/blood/run.py --fetch`. Only the first run needs
+`--fetch`. The [known concurrency failures](docs/blood.md#known-failures)
+have a separate pytest command. Installing Brain and running the default
+suite require no Blood toolchain.
 
 ## How it was built
 

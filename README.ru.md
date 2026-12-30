@@ -35,10 +35,16 @@ cd /путь/к/проекту && brain setup --name "Название"
 
 ## Тесты и замеры
 ```bash
-uv run pytest -q                              # 185 тестов, песочница пропущена
+uv run pytest -q                              # основной набор без песочницы
 BRAIN_SANDBOX_TESTS=1 uv run pytest -q        # плюс песочница (systemd-run)
 uv run python scripts/bench.py 1000           # скорость записи, чтения, поиска
 ```
+
+После правок записи, слияния разделов или прав доступа можно отдельно запустить
+[модель Blood и сверку с Brain](docs/blood.md) командой
+`uv run --frozen python checks/blood/run.py --fetch`. Флаг `--fetch` нужен только
+для первой загрузки. Основные тесты и сам Brain работают без Blood.
+[Три известные гонки](docs/blood.md#known-failures) воспроизводятся отдельной командой pytest.
 
 ## Лицензия
 MIT
